@@ -1,0 +1,283 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified() && request.auth.token.email == 'moulida86@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerified() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidPost(data) {
+      return data.keys().hasAll([
+        'title', 'category', 'summary', 'content', 'readTime',
+        'authorId', 'authorName', 'isPublished', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'title', 'category', 'summary', 'content', 'imageUrl', 'readTime',
+        'authorId', 'authorName', 'isPublished', 'createdAt', 'updatedAt'
+      ]) &&
+      data.title is string && data.title.size() >= 3 && data.title.size() <= 160 &&
+      data.category in ['Physics', 'Mathematics', 'Programming', 'Science', 'Islamic'] &&
+      data.summary is string && data.summary.size() >= 10 && data.summary.size() <= 500 &&
+      data.content is string && data.content.size() >= 20 && data.content.size() <= 20000 &&
+      (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 500)) &&
+      data.readTime is string && data.readTime.size() >= 1 && data.readTime.size() <= 32 &&
+      isValidId(data.authorId) &&
+      data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100 &&
+      data.isPublished is bool &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidFormula(data) {
+      return data.keys().hasAll([
+        'title', 'category', 'latex', 'explanation',
+        'authorId', 'isPublished', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'title', 'category', 'latex', 'explanation', 'variables',
+        'authorId', 'isPublished', 'createdAt', 'updatedAt'
+      ]) &&
+      data.title is string && data.title.size() >= 2 && data.title.size() <= 140 &&
+      data.category in ['Algebra', 'Geometry', 'Physics', 'Calculus'] &&
+      data.latex is string && data.latex.size() >= 1 && data.latex.size() <= 1000 &&
+      data.explanation is string && data.explanation.size() >= 10 && data.explanation.size() <= 2000 &&
+      (!('variables' in data) || (data.variables is string && data.variables.size() <= 600)) &&
+      isValidId(data.authorId) &&
+      data.isPublished is bool &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidApkApp(data) {
+      return data.keys().hasAll([
+        'name', 'version', 'size', 'packageName', 'description',
+        'fileName', 'iconTheme', 'authorId', 'isPublished', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'name', 'version', 'size', 'packageName', 'description',
+        'fileName', 'iconTheme', 'authorId', 'isPublished', 'createdAt', 'updatedAt'
+      ]) &&
+      data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+      data.version is string && data.version.size() >= 1 && data.version.size() <= 32 &&
+      data.size is string && data.size.size() >= 2 && data.size.size() <= 32 &&
+      data.packageName is string && data.packageName.size() >= 3 && data.packageName.size() <= 120 &&
+      data.description is string && data.description.size() >= 10 && data.description.size() <= 1000 &&
+      data.fileName is string && data.fileName.size() >= 5 && data.fileName.size() <= 120 &&
+      data.iconTheme in ['blue', 'emerald', 'indigo', 'teal'] &&
+      isValidId(data.authorId) &&
+      data.isPublished is bool &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidWebsite(data) {
+      return data.keys().hasAll([
+        'title', 'url', 'category', 'description',
+        'authorId', 'isPublished', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'title', 'url', 'category', 'description', 'techStack',
+        'authorId', 'isPublished', 'createdAt', 'updatedAt'
+      ]) &&
+      data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+      data.url is string && data.url.size() >= 8 && data.url.size() <= 500 &&
+      data.url.matches('^https?://.+') &&
+      data.category is string && data.category.size() >= 2 && data.category.size() <= 60 &&
+      data.description is string && data.description.size() >= 10 && data.description.size() <= 1000 &&
+      (!('techStack' in data) || (data.techStack is string && data.techStack.size() <= 200)) &&
+      isValidId(data.authorId) &&
+      data.isPublished is bool &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt']) &&
+      data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'createdAt', 'updatedAt']) &&
+      isValidId(data.uid) &&
+      data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+      data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+      (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500)) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    match /test/connection {
+      allow get: if true;
+    }
+
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && request.auth.uid == adminId;
+      allow list, write: if false;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isAdmin() || (isSignedIn() && request.auth.uid == userId));
+      allow list: if isAdmin();
+      allow create: if isVerified() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /posts/{postId} {
+      allow get: if isValidId(postId) && (
+        existing().isPublished == true ||
+        isAdmin() ||
+        (isSignedIn() && existing().authorId == request.auth.uid)
+      );
+      allow list: if resource.data.isPublished == true || isBootstrappedAdmin() || (isSignedIn() && resource.data.authorId == request.auth.uid);
+      allow create: if isVerified() &&
+        isValidId(postId) &&
+        isValidPost(incoming()) &&
+        incoming().authorId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() &&
+        isValidId(postId) &&
+        isValidPost(incoming()) &&
+        (isAdmin() || existing().authorId == request.auth.uid) &&
+        incoming().authorId == existing().authorId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'category', 'summary', 'content', 'imageUrl', 'readTime', 'isPublished', 'updatedAt'
+          ])
+        );
+      allow delete: if isVerified() && isValidId(postId) && (isAdmin() || existing().authorId == request.auth.uid);
+    }
+
+    match /formulas/{formulaId} {
+      allow get: if isValidId(formulaId) && (
+        existing().isPublished == true ||
+        isAdmin() ||
+        (isSignedIn() && existing().authorId == request.auth.uid)
+      );
+      allow list: if resource.data.isPublished == true || isBootstrappedAdmin() || (isSignedIn() && resource.data.authorId == request.auth.uid);
+      allow create: if isVerified() &&
+        isValidId(formulaId) &&
+        isValidFormula(incoming()) &&
+        incoming().authorId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() &&
+        isValidId(formulaId) &&
+        isValidFormula(incoming()) &&
+        (isAdmin() || existing().authorId == request.auth.uid) &&
+        incoming().authorId == existing().authorId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'category', 'latex', 'explanation', 'variables', 'isPublished', 'updatedAt'
+          ])
+        );
+      allow delete: if isVerified() && isValidId(formulaId) && (isAdmin() || existing().authorId == request.auth.uid);
+    }
+
+    match /apps/{appId} {
+      allow get: if isValidId(appId) && (
+        existing().isPublished == true ||
+        isAdmin() ||
+        (isSignedIn() && existing().authorId == request.auth.uid)
+      );
+      allow list: if resource.data.isPublished == true || isBootstrappedAdmin() || (isSignedIn() && resource.data.authorId == request.auth.uid);
+      allow create: if isVerified() &&
+        isValidId(appId) &&
+        isValidApkApp(incoming()) &&
+        incoming().authorId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() &&
+        isValidId(appId) &&
+        isValidApkApp(incoming()) &&
+        (isAdmin() || existing().authorId == request.auth.uid) &&
+        incoming().authorId == existing().authorId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'version', 'size', 'packageName', 'description', 'fileName', 'iconTheme', 'isPublished', 'updatedAt'
+          ])
+        );
+      allow delete: if isVerified() && isValidId(appId) && (isAdmin() || existing().authorId == request.auth.uid);
+    }
+
+    match /websites/{websiteId} {
+      allow get: if isValidId(websiteId) && (
+        existing().isPublished == true ||
+        isAdmin() ||
+        (isSignedIn() && existing().authorId == request.auth.uid)
+      );
+      allow list: if resource.data.isPublished == true || isBootstrappedAdmin() || (isSignedIn() && resource.data.authorId == request.auth.uid);
+      allow create: if isVerified() &&
+        isValidId(websiteId) &&
+        isValidWebsite(incoming()) &&
+        incoming().authorId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() &&
+        isValidId(websiteId) &&
+        isValidWebsite(incoming()) &&
+        (isAdmin() || existing().authorId == request.auth.uid) &&
+        incoming().authorId == existing().authorId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'url', 'category', 'description', 'techStack', 'isPublished', 'updatedAt'
+          ])
+        );
+      allow delete: if isVerified() && isValidId(websiteId) && (isAdmin() || existing().authorId == request.auth.uid);
+    }
+  }
+}
