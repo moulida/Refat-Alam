@@ -18,7 +18,7 @@ import {
   SEED_ISLAMIC_RESOURCES,
   SEED_POSTS,
   SEED_WEBSITES,
-} from './data/seedData';
+} from './content';
 import {
   OperationType,
   auth,

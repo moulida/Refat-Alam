@@ -292,7 +292,7 @@ function checkVerifyRateLimit(ip: string): boolean {
 
 // Safe workspace file editing allowlist
 const EDITABLE_TOP_FILES = new Set(['index.html', 'metadata.json', 'src/index.css']);
-const EDITABLE_DIRS = ['src/data', 'src/components', 'public/downloads'];
+const EDITABLE_DIRS = ['src/content', 'src/data', 'src/components', 'public/downloads'];
 const EDITABLE_EXTS = new Set(['.ts', '.tsx', '.css', '.html', '.json', '.txt', '.md']);
 const BLOCKED_BASENAMES = new Set([
   '.env',

@@ -1,0 +1,148 @@
+import type { FormulaItem } from '../types';
+
+export const SEED_FORMULAS: FormulaItem[] = [
+  {
+    id: 'seed-formula-emc2',
+    title: 'Mass–Energy Equivalence',
+    category: 'Physics',
+    latex: 'E = mc^2',
+    explanation:
+      'States that a body at rest possesses intrinsic energy proportional to its invariant mass multiplied by the speed of light squared.',
+    variables: 'E: Rest energy (J) · m: Rest mass (kg) · c: Speed of light (299,792,458 m/s)',
+    authorId: 'refat',
+    isPublished: true,
+    isSeed: true,
+  },
+  {
+    id: 'seed-formula-schrodinger',
+    title: 'Time-Dependent Schrödinger Equation',
+    category: 'Physics',
+    latex: 'i\\hbar\\frac{\\partial \\psi}{\\partial t} = \\hat{H}\\psi',
+    explanation:
+      'Governs how the quantum mechanical wavefunction of a physical system evolves continuously over time.',
+    variables: 'i: Imaginary unit · ħ: Reduced Planck constant · ψ: Wavefunction · Ĥ: Hamiltonian',
+    authorId: 'refat',
+    isPublished: true,
+    isSeed: true,
+  },
+  {
+    id: 'seed-formula-entropy',
+    title: 'Boltzmann Entropy Formula',
+    category: 'Physics',
+    latex: 'S = k_B \\ln \\Omega',
+    explanation:
+      'Connects macroscopic thermodynamic entropy to the number of microscopic particle arrangements corresponding to a state.',
+    variables: 'S: Entropy (J/K) · k_B: 1.3806 × 10⁻²³ J/K · Ω: Number of microstates',
+    authorId: 'refat',
+    isPublished: true,
+    isSeed: true,
+  },
+  {
+    id: 'seed-formula-schwarzschild',
+    title: 'Schwarzschild Event Horizon Radius',
+    category: 'Physics',
+    latex: 'R_s = \\frac{2GM}{c^2}',
+    explanation:
+      'Defines the critical radius below which a spherical non-rotating mass collapses into a black hole from which light cannot escape.',
+    variables: 'G: Gravitational constant · M: Mass · c: Speed of light',
+    authorId: 'refat',
+    isPublished: true,
+    isSeed: true,
+  },
+  {
+    id: 'seed-formula-pythagoras',
+    title: 'Pythagorean Theorem',
+    category: 'Geometry',
+    latex: 'a^2 + b^2 = c^2',
+    explanation:
+      'In any Euclidean right triangle, the square of the hypotenuse equals the sum of the squares of the two perpendicular legs.',
+    variables: 'a, b: Triangle legs · c: Hypotenuse opposite the 90° angle',
+    authorId: 'refat',
+    isPublished: true,
+    isSeed: true,
+  },
+  {
+    id: 'seed-formula-qibla',
+    title: 'Spherical Qibla Bearing Formula',
+    category: 'Geometry',
+    latex: '\\tan q = \\frac{\\sin(\\Delta\\lambda)}{\\cos\\phi_1\\tan\\phi_2 - \\sin\\phi_1\\cos(\\Delta\\lambda)}',
+    explanation:
+      'Determines the shortest great-circle compass azimuth toward Makkah from any latitude and longitude on Earth.',
+    variables: 'φ₁, λ₁: Observer coords · φ₂, λ₂: Makkah coords · Δλ = λ₂ - λ₁',
+    authorId: 'refat',
+    isPublished: true,
+    isSeed: true,
+  },
+  {
+    id: 'seed-formula-quadratic',
+    title: 'Quadratic Formula',
+    category: 'Algebra',
+    latex: 'x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}',
+    explanation:
+      'Gives the exact roots of any degree-two polynomial equation ax² + bx + c = 0 with a ≠ 0, over real or complex numbers.',
+    variables: 'a, b, c: Real coefficients (a ≠ 0) · b² - 4ac: Discriminant',
+    authorId: 'refat',
+    isPublished: true,
+    isSeed: true,
+  },
+  {
+    id: 'seed-formula-euler',
+    title: "Euler's Identity",
+    category: 'Algebra',
+    latex: 'e^{i\\pi} + 1 = 0',
+    explanation:
+      'Links five fundamental constants of mathematics—0, 1, e, i, and π—via the complex exponential relation e^(iθ) = cos θ + i sin θ.',
+    variables: "e: Euler's number · i: Imaginary unit (i² = -1) · π: Ratio of circumference to diameter",
+    authorId: 'refat',
+    isPublished: true,
+    isSeed: true,
+  },
+  {
+    id: 'seed-formula-bayes',
+    title: "Bayes' Theorem",
+    category: 'Algebra',
+    latex: 'P(A\\mid B) = \\frac{P(B\\mid A)\\,P(A)}{P(B)}',
+    explanation:
+      'Updates the probability of a hypothesis A given new observed evidence B, forming the mathematical core of statistical inference and AI.',
+    variables: 'P(A|B): Posterior · P(B|A): Likelihood · P(A): Prior · P(B): Evidence',
+    authorId: 'refat',
+    isPublished: true,
+    isSeed: true,
+  },
+  {
+    id: 'seed-formula-lorentz',
+    title: 'Lorentz Factor',
+    category: 'Physics',
+    latex: '\\gamma = \\frac{1}{\\sqrt{1 - \\frac{v^2}{c^2}}}',
+    explanation:
+      'Quantifies how much time dilates, length contracts, and relativistic momentum increases as an object approaches light speed.',
+    variables: 'γ: Lorentz factor (γ ≥ 1) · v: Relative velocity · c: Speed of light',
+    authorId: 'refat',
+    isPublished: true,
+    isSeed: true,
+  },
+  {
+    id: 'seed-formula-golden',
+    title: 'Golden Ratio',
+    category: 'Geometry',
+    latex: '\\varphi = \\frac{1 + \\sqrt{5}}{2} \\approx 1.6180339887',
+    explanation:
+      'Two quantities are in the golden ratio if the ratio of their sum to the larger quantity equals the ratio of the larger to the smaller.',
+    variables: 'φ: Positive root of φ² - φ - 1 = 0',
+    authorId: 'refat',
+    isPublished: true,
+    isSeed: true,
+  },
+  {
+    id: 'seed-formula-ftc',
+    title: 'Fundamental Theorem of Calculus',
+    category: 'Calculus',
+    latex: '\\int_{a}^{b} f(x)\\,dx = F(b) - F(a)',
+    explanation:
+      'Connects differentiation and integration by showing that the definite integral of f over [a, b] equals the net change of its antiderivative F.',
+    variables: "F'(x) = f(x) on [a, b] · a, b: Integration bounds",
+    authorId: 'refat',
+    isPublished: true,
+    isSeed: true,
+  },
+];
