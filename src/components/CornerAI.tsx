@@ -9,8 +9,9 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import type { ChatMessage } from '../types';
+import type { ChatMessage, GroundingSource } from '../types';
 import { RichArticleContent } from './MathText';
+import { ApiUnavailableError, fetchApiJson, hasExternalApi } from '../lib/api';
 
 const STARTER_PROMPTS = [
   'Explain E = mc² with an example',
@@ -46,6 +47,13 @@ const CornerAI: React.FC = () => {
     const trimmed = textToSend.trim();
     if (!trimmed || isLoading) return;
 
+    if (!hasExternalApi()) {
+      setErrorMsg(
+        'Refat AI requires the standalone backend API. Deploy the /backend service and set VITE_API_BASE_URL in Cloudflare Pages.'
+      );
+      return;
+    }
+
     const userMsg: ChatMessage = {
       id: `u-${Date.now()}`,
       role: 'user',
@@ -59,7 +67,12 @@ const CornerAI: React.FC = () => {
     setIsLoading(true);
 
     try {
-      const res = await fetch('/api/ai/chat', {
+      const data = await fetchApiJson<{
+        text?: string;
+        sources?: GroundingSource[];
+        modelUsed?: string;
+        fallbackNotice?: string;
+      }>('/api/ai/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -67,11 +80,6 @@ const CornerAI: React.FC = () => {
           messages: nextHistory.map((m) => ({ role: m.role, text: m.text })),
         }),
       });
-
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data?.error || `Request failed (${res.status})`);
-      }
 
       const botMsg: ChatMessage = {
         id: `m-${Date.now()}`,
@@ -85,9 +93,15 @@ const CornerAI: React.FC = () => {
         setErrorMsg(data.fallbackNotice);
       }
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : 'Unable to reach Refat AI right now.'
-      );
+      if (err instanceof ApiUnavailableError) {
+        setErrorMsg(
+          'Backend API unreachable. Verify VITE_API_BASE_URL points to your running /backend server.'
+        );
+      } else {
+        setErrorMsg(
+          err instanceof Error ? err.message : 'Unable to reach Refat AI right now.'
+        );
+      }
     } finally {
       setIsLoading(false);
     }

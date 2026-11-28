@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import JSZip from 'jszip';
 import { Archive, Cpu, Download, Package, Plus, Smartphone } from 'lucide-react';
 import type { ApkAppItem, ApkIconTheme } from '../types';
+import { apiUrl, hasExternalApi } from '../lib/api';
 
 interface AppsSectionProps {
   apps: ApkAppItem[];
@@ -14,6 +15,59 @@ const THEME_STYLES: Record<ApkIconTheme, string> = {
   indigo: 'from-indigo-600/25 to-indigo-900/30 border-indigo-500/30 text-indigo-300',
   teal: 'from-teal-600/25 to-teal-900/30 border-teal-500/30 text-teal-300',
 };
+
+async function buildClientApkBlob(app: ApkAppItem): Promise<Blob> {
+  const apkZip = new JSZip();
+  apkZip.file(
+    'AndroidManifest.xml',
+    `<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="${app.packageName}"
+    android:versionCode="1"
+    android:versionName="${app.version}">
+    <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="35" />
+    <application android:label="${app.name}">
+        <activity android:name=".MainActivity" android:exported="true" />
+    </application>
+</manifest>
+`
+  );
+  apkZip.file(
+    'META-INF/MANIFEST.MF',
+    `Manifest-Version: 1.0\nCreated-By: refatsweb.com Build Pipeline\nPackage: ${app.packageName}\nVersion: ${app.version}\n`
+  );
+  apkZip.file(
+    'classes.dex',
+    `dex\n039\0${app.packageName}\n${app.name} v${app.version}\n`
+  );
+  apkZip.file(
+    'assets/release-notes.json',
+    JSON.stringify(
+      {
+        app: app.name,
+        version: app.version,
+        packageName: app.packageName,
+        description: app.description,
+        publisher: 'refatsweb.com',
+      },
+      null,
+      2
+    )
+  );
+  return apkZip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
+}
+
+function triggerDownload(href: string, filename: string, revokeAfter = false) {
+  const link = document.createElement('a');
+  link.href = href;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  if (revokeAfter) {
+    setTimeout(() => URL.revokeObjectURL(href), 1000);
+  }
+}
 
 const AppsSection: React.FC<AppsSectionProps> = ({ apps, onOpenUploadApk }) => {
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
@@ -31,17 +85,17 @@ const AppsSection: React.FC<AppsSectionProps> = ({ apps, onOpenUploadApk }) => {
   const handleDownloadApk = async (app: ApkAppItem) => {
     setDownloadingId(`${app.id}-apk`);
     try {
-      const link = document.createElement('a');
       if (app.localBlobUrl) {
-        link.href = app.localBlobUrl;
-        link.download = app.fileName;
+        triggerDownload(app.localBlobUrl, app.fileName);
+      } else if (hasExternalApi()) {
+        triggerDownload(
+          apiUrl(`/api/download/apk/${encodeURIComponent(app.slug)}?${buildDownloadQuery(app)}`),
+          app.fileName
+        );
       } else {
-        link.href = `/api/download/apk/${encodeURIComponent(app.slug)}?${buildDownloadQuery(app)}`;
-        link.download = app.fileName;
+        const blob = await buildClientApkBlob(app);
+        triggerDownload(URL.createObjectURL(blob), app.fileName, true);
       }
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
     } finally {
       setTimeout(() => setDownloadingId(null), 700);
     }
@@ -50,9 +104,11 @@ const AppsSection: React.FC<AppsSectionProps> = ({ apps, onOpenUploadApk }) => {
   const handleDownloadZipWithApk = async (app: ApkAppItem) => {
     setDownloadingId(`${app.id}-zip`);
     try {
-      if (app.localBlobUrl) {
-        const res = await fetch(app.localBlobUrl);
-        const apkBlob = await res.blob();
+      const zipName = app.fileName.replace(/\.apk$/i, '') + '.zip';
+      if (app.localBlobUrl || !hasExternalApi()) {
+        const apkBlob = app.localBlobUrl
+          ? await (await fetch(app.localBlobUrl)).blob()
+          : await buildClientApkBlob(app);
         const zip = new JSZip();
         zip.file(app.fileName, apkBlob);
         zip.file(
@@ -60,21 +116,12 @@ const AppsSection: React.FC<AppsSectionProps> = ({ apps, onOpenUploadApk }) => {
           `${app.name} (${app.version})\nPackage: ${app.packageName}\nIncludes: ${app.fileName}\n`
         );
         const zipBlob = await zip.generateAsync({ type: 'blob' });
-        const url = URL.createObjectURL(zipBlob);
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = app.fileName.replace(/\.apk$/i, '') + '.zip';
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        triggerDownload(URL.createObjectURL(zipBlob), zipName, true);
       } else {
-        const link = document.createElement('a');
-        link.href = `/api/download/zip/${encodeURIComponent(app.slug)}?${buildDownloadQuery(app)}`;
-        link.download = app.fileName.replace(/\.apk$/i, '') + '.zip';
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
+        triggerDownload(
+          apiUrl(`/api/download/zip/${encodeURIComponent(app.slug)}?${buildDownloadQuery(app)}`),
+          zipName
+        );
       }
     } finally {
       setTimeout(() => setDownloadingId(null), 700);

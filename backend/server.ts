@@ -7,7 +7,6 @@ import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import JSZip from 'jszip';
 import { GoogleGenAI } from '@google/genai';
-import { createServer as createViteServer } from 'vite';
 
 dotenv.config();
 
@@ -17,8 +16,11 @@ const __dirname = path.dirname(__filename);
 const app = express();
 app.use(express.json({ limit: '2mb' }));
 
-const PORT = Number(process.env.PORT) || 3000;
+const PORT = Number(process.env.PORT) || 3001;
 const WORKSPACE_ROOT = path.resolve(__dirname);
+const EDITABLE_ROOT = process.env.EDITABLE_ROOT_DIR
+  ? path.resolve(process.env.EDITABLE_ROOT_DIR)
+  : WORKSPACE_ROOT;
 const DATA_DIR = path.join(WORKSPACE_ROOT, 'data');
 const ENGAGEMENT_FILE = path.join(DATA_DIR, 'engagement.json');
 const CMS_FILE = path.join(DATA_DIR, 'cms-content.json');
@@ -27,6 +29,59 @@ const ADMIN_AUTH_FILE = path.join(DATA_DIR, 'admin-auth.json');
 const SESSION_SIGNING_SECRET =
   process.env.ADMIN_SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 const TOKEN_TTL_MS = 8 * 60 * 60 * 1000;
+
+// Origin-restricted CORS allowlist for cross-origin Cloudflare Pages frontend
+function getAllowedOrigins(): Set<string> {
+  const origins = new Set<string>([
+    'http://localhost:3000',
+    'http://127.0.0.1:3000',
+    'http://localhost:5173',
+    'http://127.0.0.1:5173',
+  ]);
+
+  const rawList = [process.env.ALLOWED_ORIGINS, process.env.APP_URL]
+    .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+    .join(',');
+
+  for (const entry of rawList.split(',')) {
+    const trimmed = entry.trim().replace(/\/+$/, '');
+    if (trimmed) {
+      try {
+        const parsed = new URL(trimmed);
+        origins.add(parsed.origin);
+      } catch {
+        // Ignore malformed origins
+      }
+    }
+  }
+  return origins;
+}
+
+app.use((req: Request, res: Response, next: NextFunction) => {
+  const origin = req.headers.origin;
+  if (typeof origin === 'string' && origin.length > 0) {
+    const allowed = getAllowedOrigins();
+    if (allowed.has(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader(
+        'Access-Control-Allow-Methods',
+        'GET, POST, PUT, DELETE, OPTIONS'
+      );
+      res.setHeader(
+        'Access-Control-Allow-Headers',
+        'Content-Type, Authorization, X-Visitor-Id'
+      );
+    }
+  }
+
+  if (req.method === 'OPTIONS') {
+    res.status(204).end();
+    return;
+  }
+
+  next();
+});
 
 interface CommentItem {
   id: string;
@@ -186,11 +241,17 @@ function verifyAdminToken(token: string | undefined): boolean {
   if (!crypto.timingSafeEqual(sigBuf, expectedBuf)) return false;
 
   try {
-    const payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf-8')) as {
+    const payload = JSON.parse(
+      Buffer.from(payloadB64, 'base64url').toString('utf-8')
+    ) as {
       role?: string;
       exp?: number;
     };
-    return payload.role === 'admin' && typeof payload.exp === 'number' && payload.exp > Date.now();
+    return (
+      payload.role === 'admin' &&
+      typeof payload.exp === 'number' &&
+      payload.exp > Date.now()
+    );
   } catch {
     return false;
   }
@@ -244,15 +305,17 @@ const BLOCKED_BASENAMES = new Set([
   'package-lock.json',
 ]);
 
-function resolveSafeEditablePath(relPath: string): { absPath: string; relNorm: string } | null {
+function resolveSafeEditablePath(
+  relPath: string
+): { absPath: string; relNorm: string } | null {
   if (typeof relPath !== 'string' || relPath.includes('\0')) return null;
   const trimmed = relPath.trim().replace(/^\/+/, '');
   if (!trimmed || trimmed.includes('..')) return null;
 
-  const absPath = path.resolve(WORKSPACE_ROOT, trimmed);
-  if (!absPath.startsWith(WORKSPACE_ROOT + path.sep)) return null;
+  const absPath = path.resolve(EDITABLE_ROOT, trimmed);
+  if (!absPath.startsWith(EDITABLE_ROOT + path.sep)) return null;
 
-  const relNorm = path.relative(WORKSPACE_ROOT, absPath).replace(/\\/g, '/');
+  const relNorm = path.relative(EDITABLE_ROOT, absPath).replace(/\\/g, '/');
   const baseName = path.basename(absPath);
   if (BLOCKED_BASENAMES.has(baseName) || baseName.startsWith('.env')) return null;
 
@@ -273,14 +336,14 @@ async function listEditableFiles(): Promise<string[]> {
   const results: string[] = [];
 
   for (const topFile of EDITABLE_TOP_FILES) {
-    const abs = path.join(WORKSPACE_ROOT, topFile);
+    const abs = path.join(EDITABLE_ROOT, topFile);
     if (fs.existsSync(abs)) {
       results.push(topFile);
     }
   }
 
   for (const dir of EDITABLE_DIRS) {
-    const absDir = path.join(WORKSPACE_ROOT, dir);
+    const absDir = path.join(EDITABLE_ROOT, dir);
     if (!fs.existsSync(absDir)) continue;
     const entries = await fsp.readdir(absDir, { withFileTypes: true });
     for (const entry of entries) {
@@ -346,6 +409,11 @@ function extractGeminiError(err: unknown): { status: number; message: string } {
 
   return { status, message: raw };
 }
+
+// ---------- Healthcheck ----------
+app.get('/health', (_req, res) => {
+  return res.json({ ok: true, service: 'refatsweb-api' });
+});
 
 // ---------- Gemini AI Chat Endpoint ----------
 app.post('/api/ai/chat', async (req, res) => {
@@ -433,7 +501,7 @@ app.post('/api/ai/chat', async (req, res) => {
     return res.status(status >= 400 && status < 600 ? status : 500).json({
       error:
         status === 429
-          ? 'API quota reached. Check your API key plan or quota in Settings > Secrets.'
+          ? 'API quota reached. Check your API key plan or quota.'
           : message,
     });
   }
@@ -472,7 +540,6 @@ app.post('/api/engagement/:targetId/like', async (req, res) => {
   let nextLikes: number;
 
   if (prevUserLikes >= 3) {
-    // 4th click resets this person's likes back to 0
     nextUserLikes = 0;
     nextLikes = Math.max(0, current.likes - prevUserLikes);
     delete visitorLikes[visitorId];
@@ -536,35 +603,39 @@ app.post('/api/engagement/:targetId/comment', async (req, res) => {
   });
 });
 
-app.delete('/api/admin/engagement/:targetId/comment/:commentId', requireAdminAuth, async (req, res) => {
-  const targetId = sanitizeTargetId(req.params.targetId);
-  const commentId = sanitizeItemId(req.params.commentId);
-  if (!targetId || !commentId) {
-    return res.status(400).json({ error: 'Invalid identifier.' });
+app.delete(
+  '/api/admin/engagement/:targetId/comment/:commentId',
+  requireAdminAuth,
+  async (req, res) => {
+    const targetId = sanitizeTargetId(req.params.targetId);
+    const commentId = sanitizeItemId(req.params.commentId);
+    if (!targetId || !commentId) {
+      return res.status(400).json({ error: 'Invalid identifier.' });
+    }
+
+    const visitorId =
+      sanitizeVisitorId(req.query.visitorId) ??
+      sanitizeVisitorId(req.headers['x-visitor-id']);
+
+    const map = await readJsonFile<EngagementMap>(ENGAGEMENT_FILE, {});
+    const current = map[targetId];
+    if (!current) {
+      return res.status(404).json({ error: 'Entry not found.' });
+    }
+
+    const updated: EngagementEntry = {
+      likes: current.likes,
+      visitorLikes: current.visitorLikes ?? {},
+      comments: (current.comments ?? []).filter((c) => c.id !== commentId),
+    };
+    map[targetId] = updated;
+    await writeJsonFile(ENGAGEMENT_FILE, map);
+    return res.json({
+      targetId,
+      ...toPublicEngagementEntry(updated, visitorId),
+    });
   }
-
-  const visitorId =
-    sanitizeVisitorId(req.query.visitorId) ??
-    sanitizeVisitorId(req.headers['x-visitor-id']);
-
-  const map = await readJsonFile<EngagementMap>(ENGAGEMENT_FILE, {});
-  const current = map[targetId];
-  if (!current) {
-    return res.status(404).json({ error: 'Entry not found.' });
-  }
-
-  const updated: EngagementEntry = {
-    likes: current.likes,
-    visitorLikes: current.visitorLikes ?? {},
-    comments: (current.comments ?? []).filter((c) => c.id !== commentId),
-  };
-  map[targetId] = updated;
-  await writeJsonFile(ENGAGEMENT_FILE, map);
-  return res.json({
-    targetId,
-    ...toPublicEngagementEntry(updated, visitorId),
-  });
-});
+);
 
 // ---------- Admin Passcode Auth (Server-Verified Only) ----------
 app.get('/api/admin/status', async (req, res) => {
@@ -667,8 +738,16 @@ app.post('/api/admin/verify', async (req, res) => {
 });
 
 // ---------- Server CMS Content & Overrides ----------
-function sanitizeCmsPayload(kind: CmsCollectionKind, raw: Record<string, unknown>, existingId?: string) {
-  const id = existingId || sanitizeItemId(String(raw.id || `${kind}-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`));
+function sanitizeCmsPayload(
+  kind: CmsCollectionKind,
+  raw: Record<string, unknown>,
+  existingId?: string
+) {
+  const id =
+    existingId ||
+    sanitizeItemId(
+      String(raw.id || `${kind}-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`)
+    );
   if (!id) return null;
 
   const str = (val: unknown, max: number) =>
@@ -687,7 +766,9 @@ function sanitizeCmsPayload(kind: CmsCollectionKind, raw: Record<string, unknown
     const content = str(raw.content, 20000);
     if (title.length < 3 || summary.length < 10 || content.length < 20) return null;
     const allowedCats = ['Physics', 'Mathematics', 'Programming', 'Science', 'Islamic'];
-    const category = allowedCats.includes(String(raw.category)) ? String(raw.category) : 'Science';
+    const category = allowedCats.includes(String(raw.category))
+      ? String(raw.category)
+      : 'Science';
     return {
       id,
       title,
@@ -709,7 +790,9 @@ function sanitizeCmsPayload(kind: CmsCollectionKind, raw: Record<string, unknown
     const explanation = str(raw.explanation, 2000);
     if (title.length < 2 || latex.length < 1 || explanation.length < 10) return null;
     const allowedCats = ['Algebra', 'Geometry', 'Physics', 'Calculus'];
-    const category = allowedCats.includes(String(raw.category)) ? String(raw.category) : 'Physics';
+    const category = allowedCats.includes(String(raw.category))
+      ? String(raw.category)
+      : 'Physics';
     return {
       id,
       title,
@@ -728,13 +811,22 @@ function sanitizeCmsPayload(kind: CmsCollectionKind, raw: Record<string, unknown
     const size = str(raw.size, 32);
     const packageName = str(raw.packageName, 120);
     const description = str(raw.description, 1000);
-    let fileName = str(raw.fileName, 120) || `${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.apk`;
+    let fileName =
+      str(raw.fileName, 120) || `${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.apk`;
     if (!fileName.toLowerCase().endsWith('.apk')) fileName = `${fileName}.apk`;
-    if (name.length < 2 || version.length < 1 || size.length < 2 || packageName.length < 3 || description.length < 10) {
+    if (
+      name.length < 2 ||
+      version.length < 1 ||
+      size.length < 2 ||
+      packageName.length < 3 ||
+      description.length < 10
+    ) {
       return null;
     }
     const allowedThemes = ['blue', 'emerald', 'indigo', 'teal'];
-    const iconTheme = allowedThemes.includes(String(raw.iconTheme)) ? String(raw.iconTheme) : 'blue';
+    const iconTheme = allowedThemes.includes(String(raw.iconTheme))
+      ? String(raw.iconTheme)
+      : 'blue';
     const slug =
       name
         .toLowerCase()
@@ -760,7 +852,12 @@ function sanitizeCmsPayload(kind: CmsCollectionKind, raw: Record<string, unknown
     const url = str(raw.url, 500);
     const category = str(raw.category, 60);
     const description = str(raw.description, 1000);
-    if (title.length < 2 || !/^https?:\/\/.+/.test(url) || category.length < 2 || description.length < 10) {
+    if (
+      title.length < 2 ||
+      !/^https?:\/\/.+/.test(url) ||
+      category.length < 2 ||
+      description.length < 10
+    ) {
       return null;
     }
     return {
@@ -805,22 +902,32 @@ function sanitizeCmsPayload(kind: CmsCollectionKind, raw: Record<string, unknown
     const articleContent = str(raw.articleContent, 20000);
     if (title.length < 3 || subtitle.length < 10) return null;
     const allowedTopics = ['Physics', 'Islamic Corner', 'Mathematics', 'Programming'];
-    const topic = allowedTopics.includes(String(raw.topic)) ? String(raw.topic) : 'Physics';
+    const topic = allowedTopics.includes(String(raw.topic))
+      ? String(raw.topic)
+      : 'Physics';
     const accent = raw.accent === 'emerald' ? 'emerald' : 'blue';
     const highlights = Array.isArray(raw.highlights)
-      ? raw.highlights.filter((h): h is string => typeof h === 'string').slice(0, 6).map((h) => h.slice(0, 300))
+      ? raw.highlights
+          .filter((h): h is string => typeof h === 'string')
+          .slice(0, 6)
+          .map((h) => h.slice(0, 300))
       : undefined;
     return {
       id,
       topic,
-      templateKind: raw.templateKind === 'einstein' || raw.templateKind === 'euclid' || raw.templateKind === 'pioneers'
-        ? raw.templateKind
-        : 'article',
+      templateKind:
+        raw.templateKind === 'einstein' ||
+        raw.templateKind === 'euclid' ||
+        raw.templateKind === 'pioneers'
+          ? raw.templateKind
+          : 'article',
       kicker,
       title,
       subtitle,
       equationPreview,
-      imageUrl: safeImage(raw.imageUrl) || '/src/assets/images/post_spacetime_physics_1795770666157.jpg',
+      imageUrl:
+        safeImage(raw.imageUrl) ||
+        '/src/assets/images/post_spacetime_physics_1795770666157.jpg',
       accent,
       ctaLabel: str(raw.ctaLabel, 40) || 'Explore More',
       articleContent: articleContent || subtitle,
@@ -838,7 +945,9 @@ function sanitizeCmsPayload(kind: CmsCollectionKind, raw: Record<string, unknown
       kicker: str(raw.kicker, 140) || 'Islamic Corner · Featured',
       title,
       summary,
-      imageUrl: safeImage(raw.imageUrl) || '/src/assets/images/post_islamic_golden_age_1795775686241.jpg',
+      imageUrl:
+        safeImage(raw.imageUrl) ||
+        '/src/assets/images/post_islamic_golden_age_1795775686241.jpg',
       equationLatex: str(raw.equationLatex, 300) || undefined,
       arabic: str(raw.arabic, 1000) || undefined,
       transliteration: str(raw.transliteration, 1000) || undefined,
@@ -884,7 +993,11 @@ app.put('/api/admin/cms/:kind/:id', requireAdminAuth, async (req, res) => {
     return res.status(400).json({ error: 'Invalid collection or item ID.' });
   }
 
-  const sanitized = sanitizeCmsPayload(kind, (req.body ?? {}) as Record<string, unknown>, id);
+  const sanitized = sanitizeCmsPayload(
+    kind,
+    (req.body ?? {}) as Record<string, unknown>,
+    id
+  );
   if (!sanitized) {
     return res.status(400).json({ error: 'Invalid or incomplete item fields.' });
   }
@@ -1136,24 +1249,6 @@ app.get('/api/download/bundle.zip', async (_req, res) => {
   }
 });
 
-async function startServer() {
-  if (process.env.NODE_ENV !== 'production') {
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: 'spa',
-    });
-    app.use(vite.middlewares);
-  } else {
-    const distPath = path.resolve(__dirname, 'dist');
-    app.use(express.static(distPath));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
-    });
-  }
-
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Server running on http://0.0.0.0:${PORT}`);
-  });
-}
-
-startServer();
+app.listen(PORT, '0.0.0.0', () => {
+  console.log(`refatsweb-api listening on http://0.0.0.0:${PORT}`);
+});

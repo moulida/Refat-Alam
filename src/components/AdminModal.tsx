@@ -59,6 +59,7 @@ import type {
   WebsiteItem,
 } from '../types';
 import { KatexFormula } from './MathText';
+import { fetchApiJson, hasExternalApi } from '../lib/api';
 
 export type AdminTab =
   | 'post'
@@ -224,41 +225,48 @@ const AdminModal: React.FC<AdminModalProps> = ({
   }, [isOpen, onClose]);
 
   useEffect(() => {
-    if (!isOpen || !adminToken || activeTab !== 'files') return;
+    if (!isOpen || !adminToken || activeTab !== 'files' || !hasExternalApi()) return;
     setFileLoading(true);
-    fetch('/api/admin/files', {
+    fetchApiJson<{ files?: string[] }>('/api/admin/files', {
       headers: { Authorization: `Bearer ${adminToken}` },
     })
-      .then((res) => res.json())
-      .then((data: { files?: string[]; error?: string }) => {
+      .then((data) => {
         if (data.files && data.files.length > 0) {
           setEditableFiles(data.files);
           if (!selectedFile || !data.files.includes(selectedFile)) {
             setSelectedFile(data.files[0]);
           }
-        } else if (data.error) {
-          setFeedback({ type: 'err', text: data.error });
         }
       })
-      .catch(() => setFeedback({ type: 'err', text: 'Failed to load file list.' }))
+      .catch((err) =>
+        setFeedback({
+          type: 'err',
+          text: err instanceof Error ? err.message : 'Failed to load file list.',
+        })
+      )
       .finally(() => setFileLoading(false));
   }, [isOpen, adminToken, activeTab]);
 
   useEffect(() => {
-    if (!isOpen || !adminToken || activeTab !== 'files' || !selectedFile) return;
+    if (!isOpen || !adminToken || activeTab !== 'files' || !selectedFile || !hasExternalApi()) return;
     setFileLoading(true);
-    fetch(`/api/admin/file?path=${encodeURIComponent(selectedFile)}`, {
-      headers: { Authorization: `Bearer ${adminToken}` },
-    })
-      .then((res) => res.json())
-      .then((data: { content?: string; error?: string }) => {
+    fetchApiJson<{ content?: string }>(
+      `/api/admin/file?path=${encodeURIComponent(selectedFile)}`,
+      {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      }
+    )
+      .then((data) => {
         if (typeof data.content === 'string') {
           setFileContent(data.content);
-        } else if (data.error) {
-          setFeedback({ type: 'err', text: data.error });
         }
       })
-      .catch(() => setFeedback({ type: 'err', text: 'Failed to read file.' }))
+      .catch((err) =>
+        setFeedback({
+          type: 'err',
+          text: err instanceof Error ? err.message : 'Failed to read file.',
+        })
+      )
       .finally(() => setFileLoading(false));
   }, [isOpen, adminToken, activeTab, selectedFile]);
 
@@ -276,8 +284,8 @@ const AdminModal: React.FC<AdminModalProps> = ({
     body?: Record<string, unknown>
   ) => {
     if (!adminToken) throw new Error('Admin token required.');
-    const url = id ? `/api/admin/cms/${kind}/${encodeURIComponent(id)}` : `/api/admin/cms/${kind}`;
-    const res = await fetch(url, {
+    const path = id ? `/api/admin/cms/${kind}/${encodeURIComponent(id)}` : `/api/admin/cms/${kind}`;
+    await fetchApiJson(path, {
       method,
       headers: {
         'Content-Type': 'application/json',
@@ -285,10 +293,6 @@ const AdminModal: React.FC<AdminModalProps> = ({
       },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
-    const data = (await res.json()) as { error?: string };
-    if (!res.ok) {
-      throw new Error(data.error || 'Admin save failed.');
-    }
     await onRefreshCms();
   };
 
@@ -855,7 +859,7 @@ const AdminModal: React.FC<AdminModalProps> = ({
     setSubmitBusy(true);
     setFeedback(null);
     try {
-      const res = await fetch('/api/admin/file', {
+      await fetchApiJson<{ ok?: boolean }>('/api/admin/file', {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -863,10 +867,6 @@ const AdminModal: React.FC<AdminModalProps> = ({
         },
         body: JSON.stringify({ path: selectedFile, content: fileContent }),
       });
-      const data = (await res.json()) as { ok?: boolean; error?: string };
-      if (!res.ok) {
-        throw new Error(data.error || 'Failed to save file.');
-      }
       setFeedback({ type: 'ok', text: `Saved ${selectedFile} successfully.` });
     } catch (err) {
       setFeedback({

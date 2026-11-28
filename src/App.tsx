@@ -50,6 +50,7 @@ import WebsitesSection from './components/WebsitesSection';
 import AdminModal, { type AdminTab } from './components/AdminModal';
 import AdminPasscodeModal from './components/AdminPasscodeModal';
 import CornerAI from './components/CornerAI';
+import { ApiUnavailableError, fetchApiJson, hasExternalApi } from './lib/api';
 
 function slugify(input: string): string {
   return (
@@ -61,6 +62,7 @@ function slugify(input: string): string {
 }
 
 const VISITOR_ID_STORAGE_KEY = 'refat_visitor_id';
+const STATIC_ENGAGEMENT_STORAGE_KEY = 'refat_static_engagement_v1';
 
 function getOrCreateVisitorId(): string {
   const randomId = () =>
@@ -75,6 +77,25 @@ function getOrCreateVisitorId(): string {
     return created;
   } catch {
     return randomId();
+  }
+}
+
+function readLocalEngagement(): EngagementMap {
+  try {
+    const raw = window.localStorage.getItem(STATIC_ENGAGEMENT_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as EngagementMap;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeLocalEngagement(map: EngagementMap): void {
+  try {
+    window.localStorage.setItem(STATIC_ENGAGEMENT_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota errors
   }
 }
 
@@ -136,38 +157,37 @@ export default function App() {
   const [faithLikeClicks, setFaithLikeClicks] = useState(0);
 
   const fetchCms = useCallback(async () => {
+    if (!hasExternalApi()) return;
     try {
-      const res = await fetch('/api/cms');
-      if (res.ok) {
-        const data = (await res.json()) as CmsCollectionState;
-        setCmsState({
-          posts: data.posts ?? [],
-          formulas: data.formulas ?? [],
-          apps: data.apps ?? [],
-          websites: data.websites ?? [],
-          islamicResources: data.islamicResources ?? [],
-          heroSlides: data.heroSlides ?? [],
-          islamicSlides: data.islamicSlides ?? [],
-          overrides: data.overrides ?? {},
-          deletedIds: data.deletedIds ?? {},
-        });
-      }
+      const data = await fetchApiJson<CmsCollectionState>('/api/cms');
+      setCmsState({
+        posts: data.posts ?? [],
+        formulas: data.formulas ?? [],
+        apps: data.apps ?? [],
+        websites: data.websites ?? [],
+        islamicResources: data.islamicResources ?? [],
+        heroSlides: data.heroSlides ?? [],
+        islamicSlides: data.islamicSlides ?? [],
+        overrides: data.overrides ?? {},
+        deletedIds: data.deletedIds ?? {},
+      });
     } catch {
       // Fall back gracefully to seed + Firestore data
     }
   }, []);
 
   const fetchEngagement = useCallback(async () => {
+    if (!hasExternalApi()) {
+      setEngagement(readLocalEngagement());
+      return;
+    }
     try {
-      const res = await fetch(
+      const data = await fetchApiJson<EngagementMap>(
         `/api/engagement?visitorId=${encodeURIComponent(visitorId)}`
       );
-      if (res.ok) {
-        const data = (await res.json()) as EngagementMap;
-        setEngagement(data);
-      }
+      setEngagement(data);
     } catch {
-      // Ignore transient network errors on initial load
+      setEngagement(readLocalEngagement());
     }
   }, [visitorId]);
 
@@ -434,17 +454,13 @@ export default function App() {
     const currentEntry = engagement[targetId];
     const prevUserLikes = Math.max(0, Math.min(3, currentEntry?.userLikes ?? 0));
     const optimisticNextUserLikes = prevUserLikes >= 3 ? 0 : prevUserLikes + 1;
-    const optimisticNextLikes =
-      prevUserLikes >= 3
-        ? Math.max(0, (currentEntry?.likes ?? 0) - prevUserLikes)
-        : (currentEntry?.likes ?? 0) + 1;
 
     if (isFaithTarget(targetId)) {
       setFaithDiscoveryInteracted(true);
       setFaithLikeClicks(optimisticNextUserLikes);
     }
 
-    // Optimistic 3-like limit + 4th-click reset to 0
+    // Optimistic 3-like limit + 4th-click reset to 0 (also persisted locally in static mode)
     setEngagement((prev) => {
       const curr = prev[targetId] ?? { likes: 0, userLikes: 0, comments: [] };
       const currUser = Math.max(0, Math.min(3, curr.userLikes ?? 0));
@@ -453,35 +469,42 @@ export default function App() {
         currUser >= 3
           ? Math.max(0, curr.likes - currUser)
           : curr.likes + 1;
-      return {
+      const nextMap: EngagementMap = {
         ...prev,
         [targetId]: { ...curr, likes: nextLikes, userLikes: nextUser },
       };
+      writeLocalEngagement(nextMap);
+      return nextMap;
     });
 
+    if (!hasExternalApi()) return;
+
     try {
-      const res = await fetch(`/api/engagement/${encodeURIComponent(targetId)}/like`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ visitorId }),
-      });
-      if (res.ok) {
-        const updated = (await res.json()) as EngagementEntry & { targetId: string };
-        setEngagement((prev) => ({
+      const updated = await fetchApiJson<EngagementEntry & { targetId: string }>(
+        `/api/engagement/${encodeURIComponent(targetId)}/like`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ visitorId }),
+        }
+      );
+      setEngagement((prev) => {
+        const nextMap: EngagementMap = {
           ...prev,
           [targetId]: {
             likes: updated.likes,
             userLikes: updated.userLikes ?? optimisticNextUserLikes,
             comments: updated.comments,
           },
-        }));
-        if (isFaithTarget(targetId) && typeof updated.userLikes === 'number') {
-          setFaithLikeClicks(updated.userLikes);
-        }
+        };
+        writeLocalEngagement(nextMap);
+        return nextMap;
+      });
+      if (isFaithTarget(targetId) && typeof updated.userLikes === 'number') {
+        setFaithLikeClicks(updated.userLikes);
       }
     } catch {
-      // Keep optimistic count if offline
-      void optimisticNextLikes;
+      // Keep local/optimistic count when static or offline
     }
   };
 
@@ -503,47 +526,93 @@ export default function App() {
       return 'admin-trigger';
     }
 
-    const res = await fetch(`/api/engagement/${encodeURIComponent(targetId)}/comment`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, author, visitorId }),
-    });
+    const postLocally = () => {
+      const trimmedText = text.trim().slice(0, 1000);
+      const trimmedAuthor = (author.trim() || 'Visitor').slice(0, 60);
+      if (!trimmedText) {
+        throw new Error('Comment cannot be empty.');
+      }
+      const newComment = {
+        id: `c-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        targetId,
+        author: trimmedAuthor,
+        text: trimmedText,
+        createdAt: new Date().toISOString(),
+      };
+      setEngagement((prev) => {
+        const curr = prev[targetId] ?? { likes: 0, userLikes: 0, comments: [] };
+        const nextMap: EngagementMap = {
+          ...prev,
+          [targetId]: {
+            ...curr,
+            comments: [newComment, ...(curr.comments ?? [])].slice(0, 200),
+          },
+        };
+        writeLocalEngagement(nextMap);
+        return nextMap;
+      });
+      return 'posted' as const;
+    };
 
-    const data = (await res.json()) as EngagementEntry & { error?: string };
-    if (!res.ok) {
-      throw new Error(data.error || 'Failed to post comment.');
+    if (!hasExternalApi()) {
+      return postLocally();
     }
 
-    setEngagement((prev) => ({
-      ...prev,
-      [targetId]: {
-        likes: data.likes,
-        userLikes: data.userLikes ?? prev[targetId]?.userLikes ?? 0,
-        comments: data.comments,
-      },
-    }));
-    return 'posted';
+    try {
+      const data = await fetchApiJson<EngagementEntry>(
+        `/api/engagement/${encodeURIComponent(targetId)}/comment`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text, author, visitorId }),
+        }
+      );
+
+      setEngagement((prev) => {
+        const nextMap: EngagementMap = {
+          ...prev,
+          [targetId]: {
+            likes: data.likes,
+            userLikes: data.userLikes ?? prev[targetId]?.userLikes ?? 0,
+            comments: data.comments,
+          },
+        };
+        writeLocalEngagement(nextMap);
+        return nextMap;
+      });
+      return 'posted';
+    } catch (err) {
+      if (err instanceof ApiUnavailableError) {
+        return postLocally();
+      }
+      throw err;
+    }
   };
 
   const handleDeleteComment = async (targetId: string, commentId: string) => {
-    if (!adminToken) return;
-    const res = await fetch(
-      `/api/admin/engagement/${encodeURIComponent(targetId)}/comment/${encodeURIComponent(commentId)}?visitorId=${encodeURIComponent(visitorId)}`,
-      {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${adminToken}` },
-      }
-    );
-    if (res.ok) {
-      const data = (await res.json()) as EngagementEntry;
-      setEngagement((prev) => ({
-        ...prev,
-        [targetId]: {
-          likes: data.likes,
-          userLikes: data.userLikes ?? prev[targetId]?.userLikes ?? 0,
-          comments: data.comments,
-        },
-      }));
+    if (!adminToken || !hasExternalApi()) return;
+    try {
+      const data = await fetchApiJson<EngagementEntry>(
+        `/api/admin/engagement/${encodeURIComponent(targetId)}/comment/${encodeURIComponent(commentId)}?visitorId=${encodeURIComponent(visitorId)}`,
+        {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${adminToken}` },
+        }
+      );
+      setEngagement((prev) => {
+        const nextMap: EngagementMap = {
+          ...prev,
+          [targetId]: {
+            likes: data.likes,
+            userLikes: data.userLikes ?? prev[targetId]?.userLikes ?? 0,
+            comments: data.comments,
+          },
+        };
+        writeLocalEngagement(nextMap);
+        return nextMap;
+      });
+    } catch {
+      // Ignore transient errors
     }
   };
 

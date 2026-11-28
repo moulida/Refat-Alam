@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { KeyRound, ShieldCheck, X } from 'lucide-react';
+import { ApiUnavailableError, fetchApiJson, hasExternalApi } from '../lib/api';
 
 interface AdminPasscodeModalProps {
   isOpen: boolean;
@@ -22,15 +23,26 @@ const AdminPasscodeModal: React.FC<AdminPasscodeModalProps> = ({
     if (!isOpen) return;
     setPassword('');
     setError(null);
-    setChecking(true);
 
-    fetch('/api/admin/status')
-      .then((res) => res.json())
-      .then((data: { needsSetup?: boolean }) => {
+    if (!hasExternalApi()) {
+      setChecking(false);
+      setError(
+        'Server passcode unlock requires deploying the /backend service and setting VITE_API_BASE_URL. You can still sign in with Google, Apple, or Email via Open Admin / Upload.'
+      );
+      return;
+    }
+
+    setChecking(true);
+    fetchApiJson<{ needsSetup?: boolean }>('/api/admin/status')
+      .then((data) => {
         setNeedsSetup(Boolean(data.needsSetup));
       })
-      .catch(() => {
-        setError('Unable to check server admin status.');
+      .catch((err) => {
+        setError(
+          err instanceof ApiUnavailableError
+            ? 'Backend API not reachable. Check VITE_API_BASE_URL.'
+            : 'Unable to check server admin status.'
+        );
       })
       .finally(() => setChecking(false));
   }, [isOpen]);
@@ -48,36 +60,38 @@ const AdminPasscodeModal: React.FC<AdminPasscodeModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!password) return;
+    if (!password || !hasExternalApi()) return;
     setBusy(true);
     setError(null);
 
     try {
       const endpoint = needsSetup ? '/api/admin/setup' : '/api/admin/verify';
-      const res = await fetch(endpoint, {
+      const data = await fetchApiJson<{
+        token?: string;
+        needsSetup?: boolean;
+      }>(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ password }),
       });
 
-      const data = (await res.json()) as {
-        token?: string;
-        error?: string;
-        needsSetup?: boolean;
-      };
-
-      if (!res.ok || !data.token) {
-        if (data.needsSetup) {
-          setNeedsSetup(true);
-        }
-        setError(data.error || 'Verification failed.');
+      if (!data.token) {
+        setError('Verification failed.');
         return;
       }
 
       setPassword('');
       onUnlock(data.token);
-    } catch {
-      setError('Network error while verifying admin access.');
+    } catch (err) {
+      const payload = (err as { payload?: { needsSetup?: boolean } })?.payload;
+      if (payload?.needsSetup) {
+        setNeedsSetup(true);
+      }
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Network error while verifying admin access.'
+      );
     } finally {
       setBusy(false);
     }
